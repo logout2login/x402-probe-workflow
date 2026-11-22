@@ -64,3 +64,5 @@ SCRIBE target=https://api.cdp.coinbase.com/platform/v2/x402 status=401 latency=0
 SCRIBE target=https://api.cdp.coinbase.com/platform/v2/x402 status=401 latency=0.182s
 2026-11-21T05:09:56.844Z {"status":401,"latency":0.131,"target":"https://api.cdp.coinbase.com/platform/v2/x402"}
 SCRIBE target=https://api.cdp.coinbase.com/platform/v2/x402 status=401 latency=0.131s
+2026-11-22T04:35:42.114Z {"status":401,"latency":0.106,"target":"https://api.cdp.coinbase.com/platform/v2/x402"}
+SCRIBE target=https://api.cdp.coinbase.com/platform/v2/x402 status=401 latency=0.106s
