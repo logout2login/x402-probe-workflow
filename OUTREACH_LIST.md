@@ -3,7 +3,7 @@
 ## 數據摘要
 - **總受影響倉庫數**: 6,024
 - **實際代碼倉庫數**: 2,756 (排除 README/文檔)
-- **失效根源**: CDP Facilitator `/platform/v2/x402/verify` 和 `/settle` 端點已遷移至 `https://facilitator.cdp.coinbase.com`，舊域名 `https://x402.org/facilitator/` 返回 404
+- **失效根源**: CDP Facilitator `/platform/v2/x402/verify` 和 `/settle` 端點已遷移至 `https://api.cdp.coinbase.com`，舊域名 `https://x402.org/facilitator/` 返回 404
 - **官方證據**: GitHub issue [x402-foundation/x402#2207](https://github.com/x402-foundation/x402/issues/2207) 證實此問題
 
 ## 高優先級對象 (Top 20)
@@ -79,8 +79,8 @@ https://x402.org/facilitator/platform/v2/x402/settle
 
 這兩個端點目前已返回 404。CDP 已將 Facilitator 遷移至：
 ```
-https://facilitator.cdp.coinbase.com/platform/v2/x402/verify
-https://facilitator.cdp.coinbase.com/platform/v2/x402/settle
+https://api.cdp.coinbase.com/platform/v2/x402/verify
+https://api.cdp.coinbase.com/platform/v2/x402/settle
 ```
 
 **影響**: 所有依賴此端點的 x402 支付功能將失敗。
