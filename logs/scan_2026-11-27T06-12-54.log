@@ -1,0 +1,14 @@
+[2026-11-27T06:12:54.769Z] === Incremental Scan v2 (sepolia.base.org primary) ===
+[2026-11-27T06:12:54.903Z] Latest block: 64190531
+[2026-11-27T06:12:54.903Z] Cursor: 63761710
+[2026-11-27T06:12:54.903Z] Scanning 64189331 → 64190531 (1201 blocks, 25 chunks)
+[2026-11-27T06:12:54.904Z] Using RPC: https://base-sepolia-rpc.publicnode.com
+[2026-11-27T06:12:55.009Z]   10/25 done, 0 events, err=0
+[2026-11-27T06:12:55.091Z]   20/25 done, 0 events, err=0
+[2026-11-27T06:12:55.146Z] 
+Done: 0 new events | 25/25 chunks succeeded | 0 errors
+[2026-11-27T06:12:55.146Z] RPC used: https://base-sepolia-rpc.publicnode.com
+[2026-11-27T06:12:55.146Z] Total events: 1 (0 new)
+[2026-11-27T06:12:55.147Z] Cursor updated: block 64190531
+[2026-11-27T06:12:55.147Z] 
+✅ No new events (same as before or scan completed)
