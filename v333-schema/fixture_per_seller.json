@@ -1,0 +1,88 @@
+{
+  "schema_version": "v3.3.3-draft",
+  "record_type": "per_seller_evidence",
+  "publisher": {
+    "name": "Edge Signals recomputation",
+    "key_id": "[to-be-published]"
+  },
+  "scope": {
+    "chain": "eip155:8453",
+    "asset_contract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "event": "EIP-3009 TransferWithAuthorization",
+    "amount_cap_usd": 1,
+    "utc_day_boundary": "00:00:00Z",
+    "probe_level": "chain_read",
+    "window_start": "2026-08-09",
+    "window_end": "2026-11-19",
+    "data_ref": "https://gist.github.com/romeoreynolds/80475647d6ec19ef042ee49527346d6f"
+  },
+  "method": {
+    "thresholds": [
+      {
+        "name": "small_seller_20_wallet_bar_per_day",
+        "window": "per_day",
+        "value": 20,
+        "unit": "distinct wallets / day",
+        "aggregate": "max",
+        "classifier": {
+          "kind": "below_size_threshold",
+          "applied_to": "per_day"
+        }
+      },
+      {
+        "name": "small_seller_20_wallet_bar_series",
+        "window": "whole_series",
+        "value": 20,
+        "unit": "distinct wallets / series",
+        "classifier": {
+          "kind": "below_size_threshold",
+          "applied_to": "whole_series"
+        }
+      }
+    ],
+    "crawler_spec": {
+      "mark_rule": {
+        "mark_if": "a wallet that paid >= 20 distinct recipients on that UTC day"
+      },
+      "population_ref": "scope.chain + scope.event + scope.amount_cap_usd, grouped by UTC day (scope.utc_day_boundary)",
+      "recompute_method": {
+        "language": "python",
+        "pseudocode": "for each UTC day d:\n  group payments[d] by payer wallet w\n  for each w: recipients[w] = distinct recipients paid by w on d\n  crawlers[d] = { w : len(recipients[w]) >= 20 }\nfor each seller s:\n  crawler_payer_share_by_payments[s] = (payments whose payer is in crawlers[payment_day]) / (total payments)"
+      }
+    }
+  },
+  "not_measured": {
+    "delivery": false,
+    "single_buyer_determination": false
+  },
+  "evidence": {
+    "payTo": "0xE2520f1497ee47645072a6214304807BC3340D58",
+    "excluded_wallets": [
+      "0xf8E55aAA8F2f41B0D7cC2c6502C1311cb1342a39",
+      "0x7ACB7828374073e7d7BeC6A105F6DD757aa7BcA7"
+    ],
+    "counts": {
+      "payments": 158,
+      "distinct_outside_wallets": 37,
+      "returning_wallets": 17,
+      "returning_payments": 138
+    },
+    "returning_wallet_share_by_payments": 0.873417721519,
+    "returning_wallet_share_by_wallets": 0.459459459459,
+    "threshold_verdicts": [
+      {
+        "threshold": "small_seller_20_wallet_bar_per_day",
+        "window": "per_day",
+        "aggregate": "max",
+        "observed": 4,
+        "verdict": "below_bar"
+      },
+      {
+        "threshold": "small_seller_20_wallet_bar_series",
+        "window": "whole_series",
+        "observed": 37,
+        "verdict": "above_bar"
+      }
+    ]
+  }
+}
