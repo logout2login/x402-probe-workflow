@@ -1,0 +1,770 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://x402.org/schema/sales-integrity-measurement-v3",
+  "title": "Sales Integrity Measurement (methodology + result) - draft v3.3.3",
+  "description": "Reproducible methodology and honest result for a non-organic-volume measurement on x402. Draft v3.3.3 closes the round-7 review and the independent red-team audit (Hermes second round): (1) the amount cap is denominated in USDC and carries 6 decimals (multipleOf 1e-6); (2) scope gains an optional data_sha256 so the published data_ref is bound to pinned bytes (a gist/URL that can be edited is not pinned without a hash — a FINAL record must pin it, a draft may WARN); (3) the companion checker is strengthened: every method threshold must have a corresponding verdict, observed cannot exceed the distinct-wallet count for ANY window (whole_series AND per_day), returning_wallets cannot exceed returning_payments nor distinct_outside_wallets, every numeric value anywhere in the record (recursively, incl. classifier.params) must be finite (NaN/Infinity rejected), a crawler share without a complete crawler_spec is rejected, a verification block must carry payload_sha256, a real key_id must bind to pinned bytes, probe_level must be a chain-reading value (chain_read/paid_call/permissioned — listing/unpaid_request cannot produce on-chain volume figures), a chain-only record cannot claim delivery was measured, placeholder key_ids must match exactly (not by prefix), and window dates are validated as real dates (not format-dependent). The four profile requirements (named key, pinned bytes, what was not measured, stated definition) are now enforced by the checker, not just documented. Draft for the thread to converge on; not locked.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record_type",
+    "publisher",
+    "scope",
+    "method",
+    "not_measured"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "Human-readable label for the example/record. Carried so the schema's examples validate under additionalProperties: false (v3.3.1)."
+    },
+    "schema_version": {
+      "const": "v3.3.3-draft"
+    },
+    "record_type": {
+      "enum": [
+        "ecosystem_measurement",
+        "per_seller_evidence"
+      ],
+      "description": "Ecosystem buckets and per-seller evidence are DIFFERENT records. A per_seller_evidence record never carries ecosystem buckets."
+    },
+    "publisher": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Who published this record and with which named key (the four profile requirements: named key, pinned bytes, what was not measured, stated definition).",
+      "required": [
+        "name",
+        "key_id"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Named key that signed this record, matching the profile's key id. In the DRAFT it may be a [to-be-published] placeholder (a record not yet signed, per the review's instruction to leave it); once published it MUST be the profile's real key id AND the record must carry a verification block (see the companion checker)."
+        },
+        "definition_ref": {
+          "type": "string",
+          "description": "URI of the stated definition of what this measurement means."
+        }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Population definition: WHAT was measured and over which window, so the crawler set can be rebuilt and the figures reproduced. The published index is EIP-3009 USDC payments of $1 or less on Base.",
+      "required": [
+        "chain",
+        "asset_contract",
+        "event",
+        "amount_cap_usd",
+        "utc_day_boundary",
+        "window_start",
+        "window_end",
+        "data_ref",
+        "probe_level"
+      ],
+      "properties": {
+        "chain": {
+          "type": "string",
+          "enum": [
+            "eip155:8453",
+            "eip155:1"
+          ],
+          "description": "CAIP-2 chain id. eip155:8453 (Base) or eip155:1 (Ethereum mainnet) — the chains whose USDC address the checker can verify. Unknown chains are rejected (fail-closed) so a chain-only record cannot slip a wrong asset_contract through."
+        },
+        "asset_contract": {
+          "type": "string",
+          "pattern": "^0x[a-fA-F0-9]{40}$",
+          "description": "The payment asset contract. MUST be the USDC address on the chain named by 'chain': 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 on eip155:8453 (Base), 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48 on eip155:1 (mainnet). Enforced by the companion checker (rule 7), added in v3.3 per review 7218282834 item 1."
+        },
+        "event": {
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            "EIP-3009 TransferWithAuthorization"
+          ]
+        },
+        "amount_cap_usd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "multipleOf": 0.000001,
+          "description": "Amount cap in USDC. USDC has 6 decimals, so the cap MUST be a multiple of 1e-6 (e.g. 1 for $1-or-less, 0.5 for $0.50). Must be strictly positive; 0 would admit no payments and is a degenerate (rejected) cap. A non-finite cap (NaN/Infinity) is rejected by the companion checker."
+        },
+        "utc_day_boundary": {
+          "type": "string",
+          "description": "UTC day boundary convention, e.g. 00:00:00Z."
+        },
+        "window_start": {
+          "type": "string",
+          "format": "date",
+          "description": "Window start, INCLUSIVE (day granularity, e.g. 2026-08-09)."
+        },
+        "window_end": {
+          "type": "string",
+          "format": "date",
+          "description": "Window end, EXCLUSIVE (the end date is NOT included; day granularity, e.g. 2026-11-19 means the window ends at the 2026-11-19T00:00:00Z boundary), matching proof.json's end-exclusive convention."
+        },
+        "data_ref": {
+          "type": "string",
+          "description": "URI of the source payment/payer data. Placeholders marked [to-be-published] are not fabricated."
+        },
+        "data_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$",
+          "description": "sha256 of the source data at data_ref (the pinned source bytes). RECOMMENDED: a data_ref that can be edited (a gist, a S3 bucket) is not pinned without a hash; pinning the source is part of the four profile requirements. Optional so a record can still be drafted before the source is finalized, but the checker rejects a real data_ref with an editable-host heuristic if no hash is present (see companion checker, rule 11b)."
+        },
+        "probe_level": {
+          "type": "string",
+          "enum": [
+            "listing",
+            "unpaid_request",
+            "paid_call",
+            "permissioned",
+            "chain_read"
+          ],
+          "description": "The probe level. 'chain_read' is the fifth, agreed value. This schema measures ON-CHAIN payment volume, so the probe must be a way of READING the chain: 'chain_read' (public direct read), 'paid_call' (e.g. a Dune/API query), or 'permissioned' (an authorized read) are the three values that can produce these figures; 'listing' and 'unpaid_request' do not read on-chain payment volume and are REJECTED by the companion checker (rule 14). The value is enforced by the checker, not just the field."
+        }
+      }
+    },
+    "method": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "thresholds",
+        "crawler_spec"
+      ],
+      "properties": {
+        "thresholds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/threshold"
+          }
+        },
+        "crawler_spec": {
+          "$ref": "#/$defs/crawler_spec"
+        }
+      }
+    },
+    "not_measured": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What this measurement does NOT cover, stated explicitly rather than implied.",
+      "required": [
+        "delivery",
+        "single_buyer_determination"
+      ],
+      "properties": {
+        "delivery": {
+          "type": "boolean",
+          "description": "Whether goods/services delivery was measured. false for chain data."
+        },
+        "single_buyer_determination": {
+          "type": "boolean",
+          "description": "Whether a wallet is one buyer was determined. false here."
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Pinning (one of the four profile requirements): how this record is bound to a named key and pinned bytes. References the conventions published at comment 6955172504 (verify endpoint, certifier JWKS, sha256). Optional here; required once a concrete endpoint and JWKS are published. When present, MUST carry payload_sha256 (the pinned bytes) — the companion checker rejects a verification block with no hash (see rule 11a).",
+      "required": [
+        "verify_endpoint",
+        "certifier_jwks"
+      ],
+      "properties": {
+        "verify_endpoint": {
+          "type": "string",
+          "description": "The verify endpoint the record is checked against."
+        },
+        "certifier_jwks": {
+          "type": "string",
+          "description": "The certifier JWKS that holds the named key."
+        },
+        "payload_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$",
+          "description": "sha256 of the canonical (RFC 8785 JCS) record payload — the pinned bytes."
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Ecosystem-level result. Required only when record_type = ecosystem_measurement.",
+      "required": [
+        "buckets",
+        "headline"
+      ],
+      "properties": {
+        "buckets": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The honest partition. Sum MUST equal 1.0 (checked by the companion checker). unclassified_share is NOT asserted non-organic.",
+          "required": [
+            "open_market_share",
+            "identified_non_organic_share",
+            "unclassified_share"
+          ],
+          "properties": {
+            "open_market_share": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Open-market (organic) volume. Method page language."
+            },
+            "identified_non_organic_share": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Volume removed by an explicit rule: contest / crawler / closed fleet / one-payment."
+            },
+            "unclassified_share": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Below-size-threshold volume, NOT asserted non-organic (likely includes real business customers)."
+            }
+          }
+        },
+        "headline": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "outside_open_market_share"
+          ],
+          "properties": {
+            "outside_open_market_share": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "DERIVED = identified_non_organic_share + unclassified_share. An upper bound on identified non-organic volume, not a claim that all of it is non-organic."
+            },
+            "caveat": {
+              "type": "string",
+              "description": "States that only the identified share is asserted non-organic; the unclassified share is unclassified."
+            }
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Per-seller evidence. Required only when record_type = per_seller_evidence.",
+      "required": [
+        "payTo",
+        "counts",
+        "returning_wallet_share_by_payments",
+        "returning_wallet_share_by_wallets",
+        "threshold_verdicts"
+      ],
+      "properties": {
+        "payTo": {
+          "type": "string",
+          "pattern": "^0x[a-fA-F0-9]{40}$"
+        },
+        "excluded_wallets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^0x[a-fA-F0-9]{40}$"
+          },
+          "description": "Wallets excluded as operator/self. Each MUST be a real in-scope payer on record (a made-up address is not an honest exclusion); the list is issuer-asserted — an outsider can confirm the arithmetic but not that the list is complete, which is exactly why data_ref (and data_sha256) are carried so the exclusion can be recomputed from the source. The companion checker rejects a zero/duplicate/payTo exclusion and enforces uniqueness (rule 8)."
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Carried as counts (not just floats) so a reader can derive the shares and tie them to source.",
+          "required": [
+            "payments",
+            "distinct_outside_wallets",
+            "returning_wallets",
+            "returning_payments"
+          ],
+          "properties": {
+            "payments": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "distinct_outside_wallets": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "returning_wallets": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "returning_payments": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "returning_wallet_share_by_payments": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "returning_payments / payments."
+        },
+        "returning_wallet_share_by_wallets": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "returning_wallets / distinct_outside_wallets."
+        },
+        "crawler_payer_share_by_payments": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Payments whose payer was marked a crawler on that payment's UTC day / payments. Checkable once the crawler list is published (see 7180400728)."
+        },
+        "crawler_payer_share_by_payers": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Distinct marked crawler payers / distinct_outside_wallets."
+        },
+        "threshold_verdicts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "threshold",
+              "window",
+              "observed",
+              "verdict"
+            ],
+            "properties": {
+              "threshold": {
+                "type": "string",
+                "minLength": 1
+              },
+              "window": {
+                "$ref": "#/$defs/window"
+              },
+              "aggregate": {
+                "$ref": "#/$defs/aggregate",
+                "description": "Required when window = per_day (how the day values are aggregated over the window: max / median / each_day)."
+              },
+              "observed": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Observed value under the aggregation rule (a count, >= 0)."
+              },
+              "verdict": {
+                "type": "string",
+                "enum": [
+                  "below_bar",
+                  "above_bar",
+                  "at_bar"
+                ]
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "window": {
+                      "const": "per_day"
+                    }
+                  },
+                  "required": [
+                    "window"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "aggregate"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "record_type": {
+            "const": "ecosystem_measurement"
+          }
+        },
+        "required": [
+          "record_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "result"
+        ],
+        "not": {
+          "required": [
+            "evidence"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "record_type": {
+            "const": "per_seller_evidence"
+          }
+        },
+        "required": [
+          "record_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "evidence"
+        ],
+        "not": {
+          "required": [
+            "result"
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "window": {
+      "description": "Evaluation window for ONE threshold. Required on every threshold.",
+      "oneOf": [
+        {
+          "const": "per_day"
+        },
+        {
+          "const": "whole_series"
+        },
+        {
+          "type": "object",
+          "required": [
+            "trailing_days"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "trailing_days": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      ]
+    },
+    "aggregate": {
+      "description": "How per_day is aggregated over the window.",
+      "oneOf": [
+        {
+          "const": "max"
+        },
+        {
+          "const": "median"
+        },
+        {
+          "const": "each_day"
+        }
+      ]
+    },
+    "threshold": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "window",
+        "value",
+        "unit"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "window": {
+                "const": "per_day"
+              }
+            },
+            "required": [
+              "window"
+            ]
+          },
+          "then": {
+            "required": [
+              "aggregate"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "window": {
+          "$ref": "#/$defs/window"
+        },
+        "value": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Threshold on a count (distinct wallets / day or / series)."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "aggregate": {
+          "$ref": "#/$defs/aggregate"
+        },
+        "classifier": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "applied_to"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "contest",
+                "crawler",
+                "closed_fleet",
+                "one_payment",
+                "below_size_threshold"
+              ]
+            },
+            "params": {
+              "type": "object"
+            },
+            "applied_to": {
+              "$ref": "#/$defs/window",
+              "description": "MUST equal the enclosing threshold's window (checked by companion checker)."
+            }
+          }
+        }
+      }
+    },
+    "crawler_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mark_rule",
+        "population_ref",
+        "recompute_method"
+      ],
+      "properties": {
+        "mark_rule": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mark_if"
+          ],
+          "properties": {
+            "mark_if": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "population_ref": {
+          "type": "string",
+          "description": "The population the crawler set is rebuilt from: all in-scope chain payments that day (scope.chain + scope.event + scope.amount_cap_usd, UTC day boundary), NOT one seller's payer list."
+        },
+        "recompute_method": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "language",
+            "pseudocode"
+          ],
+          "properties": {
+            "language": {
+              "type": "string",
+              "minLength": 1
+            },
+            "pseudocode": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "summary": "Ecosystem measurement (llm-9-to-5 method page averages, 14-20 Nov; window_end 2026-11-21 is end-exclusive = 7 days 14..20)",
+      "schema_version": "v3.3.3-draft",
+      "record_type": "ecosystem_measurement",
+      "publisher": {
+        "name": "llm-9-to-5",
+        "key_id": "[to-be-published]",
+        "definition_ref": "https://[to-be-published]/method-page"
+      },
+      "scope": {
+        "chain": "eip155:8453",
+        "asset_contract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "event": "EIP-3009 TransferWithAuthorization",
+        "amount_cap_usd": 1,
+        "utc_day_boundary": "00:00:00Z",
+        "probe_level": "chain_read",
+        "window_start": "2026-11-14",
+        "window_end": "2026-11-21",
+        "data_ref": "https://[to-be-published]/ecosystem-payments-2026-11-14_2026-11-21.json"
+      },
+      "method": {
+        "thresholds": [
+          {
+            "name": "small_seller_20_wallet_bar_per_day",
+            "window": "per_day",
+            "value": 20,
+            "unit": "distinct wallets / day",
+            "aggregate": "max",
+            "classifier": {
+              "kind": "below_size_threshold",
+              "applied_to": "per_day"
+            }
+          },
+          {
+            "name": "small_seller_20_wallet_bar_series",
+            "window": "whole_series",
+            "value": 20,
+            "unit": "distinct wallets / series",
+            "classifier": {
+              "kind": "below_size_threshold",
+              "applied_to": "whole_series"
+            }
+          }
+        ],
+        "crawler_spec": {
+          "mark_rule": {
+            "mark_if": "a wallet that paid >= 20 distinct recipients on that UTC day"
+          },
+          "population_ref": "scope.chain + scope.event + scope.amount_cap_usd, grouped by UTC day (scope.utc_day_boundary)",
+          "recompute_method": {
+            "language": "python",
+            "pseudocode": "for each UTC day d:\n  group payments[d] by payer wallet w\n  for each w: recipients[w] = distinct recipients paid by w on d\n  crawlers[d] = { w : len(recipients[w]) >= 20 }\nfor each seller s:\n  crawler_payer_share_by_payments[s] = (payments whose payer is in crawlers[payment_day]) / (total payments)"
+          }
+        }
+      },
+      "not_measured": {
+        "delivery": false,
+        "single_buyer_determination": false,
+        "note": "Chain data measures payment volume only; delivery and whether a wallet is one buyer are not determined."
+      },
+      "result": {
+        "buckets": {
+          "open_market_share": 0.069,
+          "identified_non_organic_share": 0.698,
+          "unclassified_share": 0.233
+        },
+        "headline": {
+          "outside_open_market_share": 0.931,
+          "caveat": "outside_open_market_share = identified_non_organic_share (0.698) + unclassified_share (0.233). Only 0.698 is asserted non-organic by an explicit rule; 0.233 is unclassified (below-size-threshold, likely includes real business customers) and is ~3.4x open_market_share (0.069)."
+        }
+      }
+    },
+    {
+      "summary": "Per-seller evidence (Edge Signals case, 2026-08-09 to 2026-11-18; window_end 2026-11-19 end-exclusive)",
+      "schema_version": "v3.3.3-draft",
+      "record_type": "per_seller_evidence",
+      "publisher": {
+        "name": "Edge Signals recomputation",
+        "key_id": "[to-be-published]"
+      },
+      "scope": {
+        "chain": "eip155:8453",
+        "asset_contract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "event": "EIP-3009 TransferWithAuthorization",
+        "amount_cap_usd": 1,
+        "utc_day_boundary": "00:00:00Z",
+        "probe_level": "chain_read",
+        "window_start": "2026-08-09",
+        "window_end": "2026-11-19",
+        "data_ref": "https://gist.github.com/romeoreynolds/80475647d6ec19ef042ee49527346d6f"
+      },
+      "method": {
+        "thresholds": [
+          {
+            "name": "small_seller_20_wallet_bar_per_day",
+            "window": "per_day",
+            "value": 20,
+            "unit": "distinct wallets / day",
+            "aggregate": "max",
+            "classifier": {
+              "kind": "below_size_threshold",
+              "applied_to": "per_day"
+            }
+          },
+          {
+            "name": "small_seller_20_wallet_bar_series",
+            "window": "whole_series",
+            "value": 20,
+            "unit": "distinct wallets / series",
+            "classifier": {
+              "kind": "below_size_threshold",
+              "applied_to": "whole_series"
+            }
+          }
+        ],
+        "crawler_spec": {
+          "mark_rule": {
+            "mark_if": "a wallet that paid >= 20 distinct recipients on that UTC day"
+          },
+          "population_ref": "scope.chain + scope.event + scope.amount_cap_usd, grouped by UTC day (scope.utc_day_boundary)",
+          "recompute_method": {
+            "language": "python",
+            "pseudocode": "for each UTC day d:\n  group payments[d] by payer wallet w\n  for each w: recipients[w] = distinct recipients paid by w on d\n  crawlers[d] = { w : len(recipients[w]) >= 20 }\nfor each seller s:\n  crawler_payer_share_by_payments[s] = (payments whose payer is in crawlers[payment_day]) / (total payments)"
+          }
+        }
+      },
+      "not_measured": {
+        "delivery": false,
+        "single_buyer_determination": false
+      },
+      "evidence": {
+        "payTo": "0xE2520f1497ee47645072a6214304807BC3340D58",
+        "excluded_wallets": [
+          "0xf8E55aAA8F2f41B0D7cC2c6502C1311cb1342a39",
+          "0x7ACB7828374073e7d7BeC6A105F6DD757aa7BcA7"
+        ],
+        "counts": {
+          "payments": 158,
+          "distinct_outside_wallets": 37,
+          "returning_wallets": 17,
+          "returning_payments": 138
+        },
+        "returning_wallet_share_by_payments": 0.873417721519,
+        "returning_wallet_share_by_wallets": 0.459459459459,
+        "threshold_verdicts": [
+          {
+            "threshold": "small_seller_20_wallet_bar_per_day",
+            "window": "per_day",
+            "aggregate": "max",
+            "observed": 4,
+            "verdict": "below_bar"
+          },
+          {
+            "threshold": "small_seller_20_wallet_bar_series",
+            "window": "whole_series",
+            "observed": 37,
+            "verdict": "above_bar"
+          }
+        ]
+      }
+    }
+  ]
+}
