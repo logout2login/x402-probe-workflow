@@ -1,0 +1,71 @@
+{
+  "schema_version": "v3.3.3-draft",
+  "record_type": "ecosystem_measurement",
+  "publisher": {
+    "name": "llm-9-to-5",
+    "key_id": "[to-be-published]",
+    "definition_ref": "https://[to-be-published]/method-page"
+  },
+  "scope": {
+    "chain": "eip155:8453",
+    "asset_contract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "event": "EIP-3009 TransferWithAuthorization",
+    "amount_cap_usd": 1,
+    "utc_day_boundary": "00:00:00Z",
+    "probe_level": "chain_read",
+    "window_start": "2026-11-14",
+    "window_end": "2026-11-21",
+    "data_ref": "https://[to-be-published]/ecosystem-payments-2026-11-14_2026-11-21.json"
+  },
+  "method": {
+    "thresholds": [
+      {
+        "name": "small_seller_20_wallet_bar_per_day",
+        "window": "per_day",
+        "value": 20,
+        "unit": "distinct wallets / day",
+        "aggregate": "max",
+        "classifier": {
+          "kind": "below_size_threshold",
+          "applied_to": "per_day"
+        }
+      },
+      {
+        "name": "small_seller_20_wallet_bar_series",
+        "window": "whole_series",
+        "value": 20,
+        "unit": "distinct wallets / series",
+        "classifier": {
+          "kind": "below_size_threshold",
+          "applied_to": "whole_series"
+        }
+      }
+    ],
+    "crawler_spec": {
+      "mark_rule": {
+        "mark_if": "a wallet that paid >= 20 distinct recipients on that UTC day"
+      },
+      "population_ref": "scope.chain + scope.event + scope.amount_cap_usd, grouped by UTC day (scope.utc_day_boundary)",
+      "recompute_method": {
+        "language": "python",
+        "pseudocode": "for each UTC day d:\n  group payments[d] by payer wallet w\n  for each w: recipients[w] = distinct recipients paid by w on d\n  crawlers[d] = { w : len(recipients[w]) >= 20 }\nfor each seller s:\n  crawler_payer_share_by_payments[s] = (payments whose payer is in crawlers[payment_day]) / (total payments)"
+      }
+    }
+  },
+  "not_measured": {
+    "delivery": false,
+    "single_buyer_determination": false,
+    "note": "Chain data measures payment volume only; delivery and whether a wallet is one buyer are not determined."
+  },
+  "result": {
+    "buckets": {
+      "open_market_share": 0.069,
+      "identified_non_organic_share": 0.698,
+      "unclassified_share": 0.233
+    },
+    "headline": {
+      "outside_open_market_share": 0.931,
+      "caveat": "outside_open_market_share = identified_non_organic_share (0.698) + unclassified_share (0.233). Only 0.698 is asserted non-organic by an explicit rule; 0.233 is unclassified (below-size-threshold, likely includes real business customers) and is ~3.4x open_market_share (0.069)."
+    }
+  }
+}
