@@ -73,13 +73,16 @@ def check(rec, label):
             _date(_y, _m, _d)
         except Exception:
             ok = False; err("%s %r is not a real calendar date" % (_k, _v))
-    # 13. a chain-only record (probe_level reads the chain) cannot claim delivery was measured:
-    #     chain data carries no delivery information. not_measured.delivery MUST be false.
-    #     Hermes R-BYPASS-2 (round-3): this is not just chain_read — paid_call and permissioned
-    #     ALSO read chain data (NEW-1 let them through rule 14) and ALSO cannot measure delivery,
-    #     so the rule covers all three chain-reading probe levels.
-    if rec["scope"].get("probe_level") in ("chain_read", "paid_call", "permissioned") and rec.get("not_measured", {}).get("delivery") is True:
-        ok = False; err("probe_level=%s (chain-only read) but not_measured.delivery=true: chain data cannot measure delivery" % rec["scope"].get("probe_level"))
+    # 13. a chain-ONLY record cannot claim delivery was measured: chain data carries no delivery
+    #     information. not_measured.delivery MUST be false.
+    #     Hermes R-BYPASS-2 (round-3) extended this to paid_call and permissioned because they
+    #     ALSO read chain data — but that was OVER-STRICT. romeoreynolds (2026-12-02) is right: a
+    #     paid_call or permissioned record can measure delivery DIRECTLY (paidfor.dev carries
+    #     non_delivery on 25,011 paid x402 calls; a seller's own logs are the only source for
+    #     Dimitri's 90 settled / 82 delivered). So v3.3.5 limits the rule to chain_read — a true
+    #     chain-only read can never measure delivery, a paid_call/permissioned record may.
+    if rec["scope"].get("probe_level") == "chain_read" and rec.get("not_measured", {}).get("delivery") is True:
+        ok = False; err("probe_level=chain_read (chain-only read) but not_measured.delivery=true: chain data cannot measure delivery")
     # 14. probe_level VALUE, not just the field (round-7 gap): "chain_read is now required.
     #     The field is required, not the value. A chain-derived record that says listing passes."
     #     Hermes NEW-1 (over-strict): requiring EXACTLY chain_read would make the other four enum
@@ -102,8 +105,10 @@ def check(rec, label):
     chain = rec["scope"]["chain"]
     ac = rec["scope"]["asset_contract"].lower()
     USDC = {
-        "eip155:8453": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",  # Base
-        "eip155:1":    "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",  # Ethereum mainnet
+        "eip155:8453":  "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",  # Base
+        "eip155:84532": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",  # Base Sepolia
+        "eip155:1":     "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",  # Ethereum mainnet
+        "eip155:137":   "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",  # Polygon
     }
     if chain not in USDC:
         ok = False; err("chain %s is not a known chain (Base/mainnet); fail-closed" % chain)
@@ -160,7 +165,7 @@ def check(rec, label):
     import urllib.parse as _up, re as _re
     dr = rec["scope"].get("data_ref", "")
     dsha = rec["scope"].get("data_sha256")
-    editable_hosts = ("gist.github.com", "pastebin.com", "amazonaws.com", "supabase.co", "ipfs.io")
+    editable_hosts = ("gist.github.com", "gist.githubusercontent.com", "raw.githubusercontent.com", "pastebin.com", "amazonaws.com", "supabase.co", "ipfs.io")
     def _norm_host(url):
         u = _re.sub(r"[\x00-\x20\x7f]+", "", url).replace("\\", "/")
         if not _re.match(r"^[a-zA-Z][a-zA-Z0-9+.\-]*://", u):
@@ -170,12 +175,18 @@ def check(rec, label):
         h = (_up.urlparse(u).hostname or "").lower().rstrip(".")
         return h
     if dr and not dr.startswith("https://[to-be-published]") and not dsha:
-        _host = _norm_host(dr)
-        if _host in editable_hosts:
-            if is_placeholder:
+        # v3.3.5 (romeoreynolds 2026-12-02): a FINAL record (real key_id) MUST pin its source
+        # whatever the host. The host-list heuristic can never be complete — a gist edit that
+        # rewrites the content keeps the same URL, and gist.githubusercontent.com /
+        # raw.githubusercontent.com///main/... (both editable) both passed v3.3.4.3. So the pin
+        # is required unconditionally for a FINAL record; a DRAFT ([to-be-published] placeholder
+        # key) may point at a not-yet-final source, and only gets a WARN on a known-editable host.
+        if is_placeholder:
+            _host = _norm_host(dr)
+            if _host in editable_hosts:
                 print("  WARN: data_ref %s is on an editable host but has no data_sha256 (DRAFT: source not yet pinned)" % dr)
-            else:
-                ok = False; err("FINAL record (key_id %s) points at editable host %s with no data_sha256 (pinned bytes required per profile requirement 2)" % (kid, _host))
+        else:
+            ok = False; err("FINAL record (key_id %s) has no data_sha256 for data_ref %s (pinned bytes required per profile requirement 2; a host list cannot be complete)" % (kid, dr))
     # 11b2. certifier_jwks / verify_endpoint on an editable host is the SAME threat as data_ref:
     #      an editable JWKS means the "named key" is not pinned (the host can swap the key without
     #      changing the URL). Hermes round-8 M4: an editable-host JWKS/verify_endpoint passed. A
@@ -284,6 +295,15 @@ def check(rec, label):
                     ok = False; err("scope.fetch_coverage.%s must be an integer >= 0, got %r" % (_f, _fc.get(_f)))
             if "note" in _fc and _fc["note"] is not None and not isinstance(_fc["note"], str):
                 ok = False; err("scope.fetch_coverage.note must be a string")
+            # v3.3.5 (romeoreynolds 2026-12-02): missing_records > 0 means the source fetch was
+            # incomplete, so the count is a LOWER BOUND — a below_bar verdict could flip to
+            # above_bar once the missing records arrive. Stating below_bar on incomplete data is
+            # dishonest (it silently reads as a total); the record must say below_bar_incomplete.
+            _miss = _fc.get("missing_records")
+            if isinstance(_miss, int) and not isinstance(_miss, bool) and _miss > 0 and rt == "per_seller_evidence":
+                for _tv in rec["evidence"]["threshold_verdicts"]:
+                    if _tv.get("verdict") == "below_bar":
+                        ok = False; err("threshold_verdict '%s' says below_bar but fetch_coverage.missing_records=%d > 0: incomplete data is a lower bound, state below_bar_incomplete" % (_tv.get("threshold"), _miss))
     # 4. classifier window == threshold window
     for t in rec["method"]["thresholds"]:
         cl = t.get("classifier")
@@ -412,9 +432,18 @@ def check(rec, label):
             if tdef and "aggregate" in tv and "aggregate" in tdef and tv["aggregate"] != tdef["aggregate"]:
                 ok = False; err("verdict '%s' aggregate %s != method threshold aggregate %s" % (name, tv["aggregate"], tdef["aggregate"]))
             obs, v = tv["observed"], tv["verdict"]
-            expect = "at_bar" if abs(obs - val) <= EPS else ("above_bar" if obs > val else "below_bar")
-            if v != expect:
-                ok = False; err("verdict '%s' observed=%.4f value=%.4f -> expected '%s'" % (name, obs, val, expect))
+            # v3.3.5 (romeoreynolds 2026-12-02): below_bar_incomplete is valid ONLY when the
+            # fetch was incomplete (missing_records > 0). In that state the observed-vs-value
+            # comparison is NOT decisive (more data could push the count over the bar), so it is
+            # not forced to match the at_bar/above_bar/below_bar expectation.
+            if v == "below_bar_incomplete":
+                _miss = (rec["scope"].get("fetch_coverage") or {}).get("missing_records")
+                if not isinstance(_miss, int) or isinstance(_miss, bool) or _miss <= 0:
+                    ok = False; err("verdict '%s' says below_bar_incomplete but fetch_coverage.missing_records=%r (must be > 0 to justify an incomplete state)" % (name, _miss))
+            else:
+                expect = "at_bar" if abs(obs - val) <= EPS else ("above_bar" if obs > val else "below_bar")
+                if v != expect:
+                    ok = False; err("verdict '%s' observed=%.4f value=%.4f -> expected '%s'" % (name, obs, val, expect))
     # 4b. also check per_seller evidence threshold_verdicts windows match method thresholds
     if rt == "per_seller_evidence":
         for tv in rec["evidence"]["threshold_verdicts"]:
