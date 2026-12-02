@@ -21,7 +21,7 @@ def real_hash(rec):
     rec_excl = {k: vv for k, vv in rec.items() if k != "verification"}
     return hashlib.sha256(rfc8785.dumps(rec_excl)).hexdigest()
 
-SCHEMA = "sales_integrity_schema_v3.3.4.3.json"
+SCHEMA = "sales_integrity_schema_v3.3.5.json"
 s = json.load(open(SCHEMA, encoding="utf-8"))
 jsonschema.Draft202012Validator.check_schema(s)
 v = jsonschema.Draft202012Validator(s)
@@ -130,12 +130,17 @@ r["scope"]["fetch_coverage"] = {"missing_records": 0, "failed_fetches": 0, "extr
 results.append(run("V6c fetch_coverage unknown field REJECT", r, "V6c", expect_reject=True))
 
 # ===== ACCEPTANCE: honest fetch_coverage =====
-# A1: the Solana case (llm-9-to-5): 6,082 silent blanks on a day -> honest lower bound
+# A1: the Solana case (llm-9-to-5): 6,082 silent blanks on a day -> honest lower bound.
+# v3.3.5 (romeoreynolds 2026-12-02): incomplete data cannot state below_bar; the honest state is
+# below_bar_incomplete, so the record's per_day below_bar verdict is now stated as such.
 r = _signed()
 r["scope"]["fetch_coverage"] = {
     "missing_records": 6082, "failed_fetches": 0,
     "note": "solana-rpc.publicnode.com returns result:null for older txs; fell back to api.mainnet-beta.solana.com; missing_txs written into every daily summary",
 }
+for _tv in r["evidence"]["threshold_verdicts"]:
+    if _tv["verdict"] == "below_bar":
+        _tv["verdict"] = "below_bar_incomplete"
 r["verification"]["payload_sha256"] = real_hash(r)   # re-pin: the record gained fetch_coverage
 r["verification"]["signature_ref"]["payload_sha256"] = r["verification"]["payload_sha256"]
 results.append(run("A1 fetch_coverage Solana silent null ACCEPT", r, "A1", expect_reject=False))
