@@ -1,5 +1,5 @@
 {
- "schema_version": "v3.3.4.3-draft",
+ "schema_version": "v3.3.5-draft",
  "record_type": "per_seller_evidence",
  "publisher": {
   "name": "Edge Signals recomputation",
