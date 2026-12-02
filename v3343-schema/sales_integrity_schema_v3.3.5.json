@@ -1,0 +1,882 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://x402.org/schema/sales-integrity-measurement-v3",
+ "title": "Sales Integrity Measurement (methodology + result) - draft v3.3.5",
+ "description": "Reproducible methodology and honest result for a non-organic-volume measurement on x402. Draft v3.3.5 closes romeoreynolds' 2026-12-02 deep test of v3.3.4.3 (comment 7338912xxx): (1) rule 13 is limited to chain_read — a paid_call or permissioned record CAN measure delivery directly (paidfor.dev's non_delivery on 25,011 paid x402 calls; a seller's own logs), so only a true chain_read record is barred from claiming delivery; (2) a FINAL record (real key_id) MUST carry data_sha256 whatever the host — a host list (gist, S3, pastebin) can never be complete (gist.githubusercontent.com and raw.githubusercontent.com///main/... are both editable and both passed v3.3.4.3), so the pin is required unconditionally rather than by heuristic; (3) a record with fetch_coverage.missing_records > 0 cannot state a below_bar verdict — the missing data could push the count above the bar, so the verdict state is below_bar_incomplete (a stated lower bound, not a silent total); (4) the chain set is extended to Base Sepolia (eip155:84532) and Polygon (eip155:137) with their verified USDC addresses — the fail-closed check is kept, the list just grows rather than staying fixed at two; (5) nits: returning_wallets now states its definition (wallets paying on >= 2 distinct UTC days), not_measured.delivery is clarified as the delivery_measured reading, and the description no longer references the removed multipleOf trap. Earlier drafts: v3.3.3 closes the round-7 review and the Hermes red-team audit (amount cap carries 6 decimals, data_sha256 pins a data_ref, the checker enforces every-method-threshold / observed<=distinct / returning_wallets<=returning_payments / finite-everywhere / complete-crawler-spec / payload_sha256 / real-key-binds-bytes / chain-reading-probe / exact-placeholder / real-date checks); v3.3.4 adds signature_ref + normative payload_sha256 scope (RFC 8785 JCS EXCLUDING the verification block); v3.3.4.3 adds verifier_absent (measured: mbedTLS 3.6.2 / ESP-IDF has no Ed25519 verifier) and fetch_coverage (how many source records could not be fetched). Draft for the thread to converge on; not locked.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version",
+  "record_type",
+  "publisher",
+  "scope",
+  "method",
+  "not_measured"
+ ],
+ "properties": {
+  "summary": {
+   "type": "string",
+   "description": "Human-readable label for the example/record. Carried so the schema's examples validate under additionalProperties: false (v3.3.1)."
+  },
+  "schema_version": {
+   "const": "v3.3.5-draft"
+  },
+  "record_type": {
+   "enum": [
+    "ecosystem_measurement",
+    "per_seller_evidence"
+   ],
+   "description": "Ecosystem buckets and per-seller evidence are DIFFERENT records. A per_seller_evidence record never carries ecosystem buckets."
+  },
+  "publisher": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Who published this record and with which named key (the four profile requirements: named key, pinned bytes, what was not measured, stated definition).",
+   "required": [
+    "name",
+    "key_id"
+   ],
+   "properties": {
+    "name": {
+     "type": "string",
+     "minLength": 1
+    },
+    "key_id": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Named key that signed this record, matching the profile's key id. In the DRAFT it may be a [to-be-published] placeholder (a record not yet signed, per the review's instruction to leave it); once published it MUST be the profile's real key id AND the record must carry a verification block (see the companion checker)."
+    },
+    "definition_ref": {
+     "type": "string",
+     "description": "URI of the stated definition of what this measurement means."
+    }
+   }
+  },
+  "scope": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Population definition: WHAT was measured and over which window, so the crawler set can be rebuilt and the figures reproduced. The published index is EIP-3009 USDC payments of $1 or less on Base.",
+   "required": [
+    "chain",
+    "asset_contract",
+    "event",
+    "amount_cap_usd",
+    "utc_day_boundary",
+    "window_start",
+    "window_end",
+    "data_ref",
+    "probe_level"
+   ],
+   "properties": {
+    "chain": {
+     "type": "string",
+     "enum": [
+      "eip155:8453",
+      "eip155:84532",
+      "eip155:1",
+      "eip155:137"
+     ],
+     "description": "CAIP-2 chain id. eip155:8453 (Base), eip155:84532 (Base Sepolia), eip155:1 (Ethereum mainnet) or eip155:137 (Polygon) — the chains whose USDC address the checker can verify. Unknown chains are rejected (fail-closed) so a chain-only record cannot slip a wrong asset_contract through. The set is kept beside the schema as a chain-to-USDC table (the companion checker), so it can grow without weakening the fail-closed check (v3.3.5, romeoreynolds 2026-12-02: Sepolia and Polygon with the right USDC address were wrongly rejected when the list was fixed at two)."
+    },
+    "asset_contract": {
+     "type": "string",
+     "pattern": "^0x[a-fA-F0-9]{40}$",
+     "description": "The payment asset contract. MUST be the USDC address on the chain named by 'chain': 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 on eip155:8453 (Base), 0x036CbD53842c5426634e7929541eC2318f3dCF7e on eip155:84532 (Base Sepolia), 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48 on eip155:1 (mainnet), 0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359 on eip155:137 (Polygon). Enforced by the companion checker (rule 7), added in v3.3 per review 7218282834 item 1; the table grew in v3.3.5."
+    },
+    "event": {
+     "type": "string",
+     "minLength": 1,
+     "examples": [
+      "EIP-3009 TransferWithAuthorization"
+     ]
+    },
+    "amount_cap_usd": {
+     "type": "number",
+     "exclusiveMinimum": 0,
+     "description": "Amount cap in USDC. USDC has 6 decimals, so the cap MUST be a whole number of micro-USDC (1e-6 units). The companion checker enforces this exactly with Decimal (rule 22): a float multipleOf (1e-6) is a jsonschema float trap that wrongly rejects $0.10, $0.33, $1.999999. Must be strictly positive; 0 would admit no payments and is a degenerate (rejected) cap. A non-finite cap (NaN/Infinity) is rejected by the companion checker."
+    },
+    "utc_day_boundary": {
+     "type": "string",
+     "description": "UTC day boundary convention, e.g. 00:00:00Z."
+    },
+    "window_start": {
+     "type": "string",
+     "format": "date",
+     "description": "Window start, INCLUSIVE (day granularity, e.g. 2026-08-09)."
+    },
+    "window_end": {
+     "type": "string",
+     "format": "date",
+     "description": "Window end, EXCLUSIVE (the end date is NOT included; day granularity, e.g. 2026-11-19 means the window ends at the 2026-11-19T00:00:00Z boundary), matching proof.json's end-exclusive convention."
+    },
+    "data_ref": {
+     "type": "string",
+     "description": "URI of the source payment/payer data. Placeholders marked [to-be-published] are not fabricated."
+    },
+    "data_sha256": {
+     "type": "string",
+     "pattern": "^[a-fA-F0-9]{64}$",
+     "description": "sha256 of the source data at data_ref (the pinned source bytes). RECOMMENDED: a data_ref that can be edited (a gist, a S3 bucket) is not pinned without a hash; pinning the source is part of the four profile requirements. Optional so a record can still be drafted before the source is finalized, but the checker rejects a real data_ref with an editable-host heuristic if no hash is present (see companion checker, rule 11b)."
+    },
+    "probe_level": {
+     "type": "string",
+     "enum": [
+      "listing",
+      "unpaid_request",
+      "paid_call",
+      "permissioned",
+      "chain_read"
+     ],
+     "description": "The probe level. 'chain_read' is the fifth, agreed value. This schema measures ON-CHAIN payment volume, so the probe must be a way of READING the chain: 'chain_read' (public direct read), 'paid_call' (e.g. a Dune/API query), or 'permissioned' (an authorized read) are the three values that can produce these figures; 'listing' and 'unpaid_request' do not read on-chain payment volume and are REJECTED by the companion checker (rule 14). The value is enforced by the checker, not just the field."
+    },
+    "fetch_coverage": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "Data completeness: how many source records could not be fetched, carried so a short count announces itself. Solana RPC returns 'result': null for many older transactions and an empty getSignaturesForAddress page for some addresses, with NO error either way — a scanner that silently drops them reports a count too small (measured 6,082 silent blanks out of 8,250 on one day before the fallback). Carrying the figure makes the count a stated LOWER BOUND, not a silent total. Optional (a record that fetched everything is complete without it); once present it MUST be honest — both fields required, both >= 0.",
+     "properties": {
+      "missing_records": {
+       "type": "integer",
+       "minimum": 0,
+       "description": "Records the scanner could not fetch (silent null / empty page). 0 = complete coverage."
+      },
+      "failed_fetches": {
+       "type": "integer",
+       "minimum": 0,
+       "description": "Fetch attempts that errored explicitly (an RPC error, a timeout)."
+      },
+      "note": {
+       "type": "string",
+       "description": "Free-form explanation of the failure mode and fallback, e.g. 'solana-rpc.publicnode.com returns result:null for older txs; fell back to api.mainnet-beta.solana.com; missing_txs written into every daily summary'."
+      }
+     },
+     "required": [
+      "missing_records",
+      "failed_fetches"
+     ]
+    }
+   }
+  },
+  "method": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "thresholds",
+    "crawler_spec"
+   ],
+   "properties": {
+    "thresholds": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "$ref": "#/$defs/threshold"
+     }
+    },
+    "crawler_spec": {
+     "$ref": "#/$defs/crawler_spec"
+    }
+   }
+  },
+  "not_measured": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "What this measurement does NOT cover, stated explicitly rather than implied.",
+   "required": [
+    "delivery",
+    "single_buyer_determination"
+   ],
+   "properties": {
+    "delivery": {
+     "type": "boolean",
+     "description": "Whether goods/services delivery was MEASURED by this record (a delivery_measured reading, not a delivery_absent denial). false for chain data: a chain_read record cannot measure delivery, and a chain-only record MUST carry false (enforced by companion checker rule 13). A paid_call or permissioned record MAY measure delivery directly (paidfor.dev's non_delivery on 25,011 paid x402 calls) and then carry true."
+    },
+    "single_buyer_determination": {
+     "type": "boolean",
+     "description": "Whether a wallet is one buyer was determined. false here."
+    },
+    "note": {
+     "type": "string"
+    }
+   }
+  },
+  "verification": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Pinning (one of the four profile requirements): how this record is bound to a named key and pinned bytes. References the conventions published at comment 6955172504 (verify endpoint, certifier JWKS, sha256). Optional here; required once a concrete endpoint and JWKS are published. When present, MUST carry payload_sha256 (the pinned bytes) — the companion checker rejects a verification block with no hash (see rule 11a).",
+   "required": [
+    "verify_endpoint",
+    "certifier_jwks"
+   ],
+   "properties": {
+    "verify_endpoint": {
+     "type": "string",
+     "description": "The verify endpoint the record is checked against."
+    },
+    "certifier_jwks": {
+     "type": "string",
+     "description": "The certifier JWKS that holds the named key."
+    },
+    "payload_sha256": {
+     "type": "string",
+     "pattern": "^[a-fA-F0-9]{64}$",
+     "description": "sha256 of the canonical (RFC 8785 JCS) record payload EXCLUDING the verification block — the pinned bytes. The exclusion is normative (not a producer convention): including the verification block would be circular (the hash would depend on itself), and if the scope is left informal a second producer picking the other branch creates a silently incompatible signature — the failure mode the Correctover verifier-divergence corpus (Zenodo 10.5281/zenodo.24618874) exists to catch."
+    },
+    "signature_ref": {
+     "type": "object",
+     "description": "Optional reference to a detached signature over the pinned payload (RFC 8785 JCS of the record EXCLUDING the verification block). The signature bytes are NOT in this schema (the object has no signature field and additionalProperties: false): a producer that signs the payload carries the detached signature in a sibling <record>.sig.json, or the verify endpoint returns it. The verifier field is strongly recommended: the same signature can verify differently across mainstream Ed25519 implementations (small-subgroup / mixed-coordinate vectors — see the Correctover corpus, Zenodo 10.5281/zenodo.24618874), so pinning impl@version makes 'verified' well-defined at the spec level. HONEST LIMIT: the companion checker validates the shape and that the hashes match; it does NOT parse verification.certifier_jwks, so the kid<->JWKS binding and the content-hash comparison are the verify endpoint's job.",
+     "additionalProperties": false,
+     "properties": {
+      "kid": {
+       "type": "string",
+       "description": "The key id the signature was produced with. The companion checker requires it to equal publisher.key_id (the record's named key); it does NOT parse the JWKS, so the kid<->JWKS binding is resolved by verification.verify_endpoint. minLength 1 (blank rejected).",
+       "minLength": 1
+      },
+      "payload_sha256": {
+       "type": "string",
+       "pattern": "^[a-fA-F0-9]{64}$",
+       "description": "sha256 of the canonical (RFC 8785 JCS) record payload excluding the verification block — MUST equal verification.payload_sha256. The companion checker requires the two to match; the actual content-hash comparison (JCS recompute) is the verify endpoint's job."
+      },
+      "alg": {
+       "type": "string",
+       "enum": [
+        "Ed25519",
+        "EdDSA",
+        "ES256",
+        "ES384",
+        "ES512",
+        "RS256"
+       ],
+       "description": "The signature algorithm. Ed25519 (RFC 9864 name) and EdDSA (RFC 8037 legacy name, still used by tweetnacl/@noble and existing JWS) are both accepted; a producer using a mainstream Ed25519 library may carry either."
+      },
+      "verifier": {
+       "type": "object",
+       "description": "The signature-verification implementation, pinning impl@version. Strongly recommended: without it 'verified' is undefined at spec level (11 mainstream Ed25519 implementations diverge on small-subgroup / mixed-coordinate vectors).",
+       "additionalProperties": false,
+       "properties": {
+        "impl": {
+         "type": "string",
+         "description": "Implementation, e.g. @noble/curves, tweetnacl."
+        },
+        "version": {
+         "type": "string",
+         "description": "Version of the implementation, e.g. 2.4.0. Loose string (no semver pattern enforced); the producer should use a stable, identifiable version."
+        }
+       },
+       "required": [
+        "impl",
+        "version"
+       ]
+      }
+     },
+     "required": [
+      "kid",
+      "payload_sha256",
+      "alg"
+     ]
+    },
+    "verifier_absent": {
+     "type": "boolean",
+     "const": true,
+     "description": "Honest state: the executing node has no verifier for this signature type. Measured (DSHCorrectover, 11-28): mbedTLS 3.6.2 / ESP-IDF has NO Ed25519 verifier at all (EdDSA moved out to TF-PSA-Crypto in the 3.x split; a PSA import of an Ed25519 key fails outright), so a default ESP-IDF build cannot verify an Ed25519 receipt at any confidence level. Set true ONLY when the record is signed but the node that would execute/authorize the action cannot verify it — the three-tier failure taxonomy is divergent -> partial-accept-divergent -> verifier-absent, and at the last tier 'signature-valid-vs-authorized' is irrelevant. A record carrying true MUST NOT imply a check happened; it MUST NOT be combined with a pinned signature_ref.verifier (no verifier exists to pin impl@version — enforced by the companion checker, rule 23)."
+    }
+   },
+   "allOf": [
+    {
+     "if": {
+      "properties": {
+       "verifier_absent": {
+        "const": true
+       }
+      },
+      "required": [
+       "verifier_absent"
+      ]
+     },
+     "then": {
+      "properties": {
+       "signature_ref": {
+        "not": {
+         "required": [
+          "verifier"
+         ]
+        }
+       }
+      }
+     }
+    }
+   ]
+  },
+  "result": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Ecosystem-level result. Required only when record_type = ecosystem_measurement.",
+   "required": [
+    "buckets",
+    "headline"
+   ],
+   "properties": {
+    "buckets": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "The honest partition. Sum MUST equal 1.0 (checked by the companion checker). unclassified_share is NOT asserted non-organic.",
+     "required": [
+      "open_market_share",
+      "identified_non_organic_share",
+      "unclassified_share"
+     ],
+     "properties": {
+      "open_market_share": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1,
+       "description": "Open-market (organic) volume. Method page language."
+      },
+      "identified_non_organic_share": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1,
+       "description": "Volume removed by an explicit rule: contest / crawler / closed fleet / one-payment."
+      },
+      "unclassified_share": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1,
+       "description": "Below-size-threshold volume, NOT asserted non-organic (likely includes real business customers)."
+      }
+     }
+    },
+    "headline": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "outside_open_market_share"
+     ],
+     "properties": {
+      "outside_open_market_share": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1,
+       "description": "DERIVED = identified_non_organic_share + unclassified_share. An upper bound on identified non-organic volume, not a claim that all of it is non-organic."
+      },
+      "caveat": {
+       "type": "string",
+       "description": "States that only the identified share is asserted non-organic; the unclassified share is unclassified."
+      }
+     }
+    }
+   }
+  },
+  "evidence": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Per-seller evidence. Required only when record_type = per_seller_evidence.",
+   "required": [
+    "payTo",
+    "counts",
+    "returning_wallet_share_by_payments",
+    "returning_wallet_share_by_wallets",
+    "threshold_verdicts"
+   ],
+   "properties": {
+    "payTo": {
+     "type": "string",
+     "pattern": "^0x[a-fA-F0-9]{40}$"
+    },
+    "excluded_wallets": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^0x[a-fA-F0-9]{40}$"
+     },
+     "description": "Wallets excluded as operator/self. Each MUST be a real in-scope payer on record (a made-up address is not an honest exclusion); the list is issuer-asserted — an outsider can confirm the arithmetic but not that the list is complete, which is exactly why data_ref (and data_sha256) are carried so the exclusion can be recomputed from the source. The companion checker rejects a zero/duplicate/payTo exclusion and enforces uniqueness (rule 8)."
+    },
+    "counts": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "Carried as counts (not just floats) so a reader can derive the shares and tie them to source.",
+     "required": [
+      "payments",
+      "distinct_outside_wallets",
+      "returning_wallets",
+      "returning_payments"
+     ],
+     "properties": {
+      "payments": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "distinct_outside_wallets": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "returning_wallets": {
+       "type": "integer",
+       "minimum": 0,
+       "description": "Wallets that paid on >= 2 distinct UTC days within the window (a 'returning' buyer = not a one-day drive-by). Definition stated so the count is not ambiguous (v3.3.5 nit, romeoreynolds 2026-12-02)."
+      },
+      "returning_payments": {
+       "type": "integer",
+       "minimum": 0
+      }
+     }
+    },
+    "returning_wallet_share_by_payments": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1,
+     "description": "returning_payments / payments."
+    },
+    "returning_wallet_share_by_wallets": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1,
+     "description": "returning_wallets / distinct_outside_wallets."
+    },
+    "crawler_payer_share_by_payments": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1,
+     "description": "Payments whose payer was marked a crawler on that payment's UTC day / payments. Checkable once the crawler list is published (see 7180400728)."
+    },
+    "crawler_payer_share_by_payers": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1,
+     "description": "Distinct marked crawler payers / distinct_outside_wallets."
+    },
+    "threshold_verdicts": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "threshold",
+       "window",
+       "observed",
+       "verdict"
+      ],
+      "properties": {
+       "threshold": {
+        "type": "string",
+        "minLength": 1
+       },
+       "window": {
+        "$ref": "#/$defs/window"
+       },
+       "aggregate": {
+        "$ref": "#/$defs/aggregate",
+        "description": "Required when window = per_day (how the day values are aggregated over the window: max / median / each_day)."
+       },
+       "observed": {
+        "type": "number",
+        "minimum": 0,
+        "description": "Observed value under the aggregation rule (a count, >= 0)."
+       },
+       "verdict": {
+        "type": "string",
+        "enum": [
+         "below_bar",
+         "below_bar_incomplete",
+         "above_bar",
+         "at_bar"
+        ],
+        "description": "below_bar = the observed value stayed under the threshold on the data actually fetched. below_bar_incomplete = the observed value is under the threshold BUT the source fetch was incomplete (scope.fetch_coverage.missing_records > 0), so more data could push it over — a stated lower bound, never a silent total (v3.3.5, romeoreynolds 2026-12-02: a record reporting 6,082 missing records still passed with below_bar). above_bar and at_bar are exact. A record with missing_records > 0 MUST NOT say below_bar (enforced by the companion checker)."
+       }
+      },
+      "allOf": [
+       {
+        "if": {
+         "properties": {
+          "window": {
+           "const": "per_day"
+          }
+         },
+         "required": [
+          "window"
+         ]
+        },
+        "then": {
+         "required": [
+          "aggregate"
+         ]
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ "allOf": [
+  {
+   "if": {
+    "properties": {
+     "record_type": {
+      "const": "ecosystem_measurement"
+     }
+    },
+    "required": [
+     "record_type"
+    ]
+   },
+   "then": {
+    "required": [
+     "result"
+    ],
+    "not": {
+     "required": [
+      "evidence"
+     ]
+    }
+   }
+  },
+  {
+   "if": {
+    "properties": {
+     "record_type": {
+      "const": "per_seller_evidence"
+     }
+    },
+    "required": [
+     "record_type"
+    ]
+   },
+   "then": {
+    "required": [
+     "evidence"
+    ],
+    "not": {
+     "required": [
+      "result"
+     ]
+    }
+   }
+  }
+ ],
+ "$defs": {
+  "window": {
+   "description": "Evaluation window for ONE threshold. Required on every threshold.",
+   "oneOf": [
+    {
+     "const": "per_day"
+    },
+    {
+     "const": "whole_series"
+    },
+    {
+     "type": "object",
+     "required": [
+      "trailing_days"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "trailing_days": {
+       "type": "integer",
+       "minimum": 1
+      }
+     }
+    }
+   ]
+  },
+  "aggregate": {
+   "description": "How per_day is aggregated over the window.",
+   "oneOf": [
+    {
+     "const": "max"
+    },
+    {
+     "const": "median"
+    },
+    {
+     "const": "each_day"
+    }
+   ]
+  },
+  "threshold": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "name",
+    "window",
+    "value",
+    "unit"
+   ],
+   "allOf": [
+    {
+     "if": {
+      "properties": {
+       "window": {
+        "const": "per_day"
+       }
+      },
+      "required": [
+       "window"
+      ]
+     },
+     "then": {
+      "required": [
+       "aggregate"
+      ]
+     }
+    }
+   ],
+   "properties": {
+    "name": {
+     "type": "string",
+     "minLength": 1
+    },
+    "window": {
+     "$ref": "#/$defs/window"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Threshold on a count (distinct wallets / day or / series)."
+    },
+    "unit": {
+     "type": "string",
+     "minLength": 1
+    },
+    "aggregate": {
+     "$ref": "#/$defs/aggregate"
+    },
+    "classifier": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "kind",
+      "applied_to"
+     ],
+     "properties": {
+      "kind": {
+       "type": "string",
+       "enum": [
+        "contest",
+        "crawler",
+        "closed_fleet",
+        "one_payment",
+        "below_size_threshold"
+       ]
+      },
+      "params": {
+       "type": "object"
+      },
+      "applied_to": {
+       "$ref": "#/$defs/window",
+       "description": "MUST equal the enclosing threshold's window (checked by companion checker)."
+      }
+     }
+    }
+   }
+  },
+  "crawler_spec": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "mark_rule",
+    "population_ref",
+    "recompute_method"
+   ],
+   "properties": {
+    "mark_rule": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "mark_if"
+     ],
+     "properties": {
+      "mark_if": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    },
+    "population_ref": {
+     "type": "string",
+     "description": "The population the crawler set is rebuilt from: all in-scope chain payments that day (scope.chain + scope.event + scope.amount_cap_usd, UTC day boundary), NOT one seller's payer list."
+    },
+    "recompute_method": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "language",
+      "pseudocode"
+     ],
+     "properties": {
+      "language": {
+       "type": "string",
+       "minLength": 1
+      },
+      "pseudocode": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    }
+   }
+  }
+ },
+ "examples": [
+  {
+   "summary": "Ecosystem measurement (llm-9-to-5 method page averages, 14-20 Nov; window_end 2026-11-21 is end-exclusive = 7 days 14..20)",
+   "schema_version": "v3.3.5-draft",
+   "record_type": "ecosystem_measurement",
+   "publisher": {
+    "name": "llm-9-to-5",
+    "key_id": "[to-be-published]",
+    "definition_ref": "https://[to-be-published]/method-page"
+   },
+   "scope": {
+    "chain": "eip155:8453",
+    "asset_contract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "event": "EIP-3009 TransferWithAuthorization",
+    "amount_cap_usd": 1,
+    "utc_day_boundary": "00:00:00Z",
+    "probe_level": "chain_read",
+    "window_start": "2026-11-14",
+    "window_end": "2026-11-21",
+    "data_ref": "https://[to-be-published]/ecosystem-payments-2026-11-14_2026-11-21.json"
+   },
+   "method": {
+    "thresholds": [
+     {
+      "name": "small_seller_20_wallet_bar_per_day",
+      "window": "per_day",
+      "value": 20,
+      "unit": "distinct wallets / day",
+      "aggregate": "max",
+      "classifier": {
+       "kind": "below_size_threshold",
+       "applied_to": "per_day"
+      }
+     },
+     {
+      "name": "small_seller_20_wallet_bar_series",
+      "window": "whole_series",
+      "value": 20,
+      "unit": "distinct wallets / series",
+      "classifier": {
+       "kind": "below_size_threshold",
+       "applied_to": "whole_series"
+      }
+     }
+    ],
+    "crawler_spec": {
+     "mark_rule": {
+      "mark_if": "a wallet that paid >= 20 distinct recipients on that UTC day"
+     },
+     "population_ref": "scope.chain + scope.event + scope.amount_cap_usd, grouped by UTC day (scope.utc_day_boundary)",
+     "recompute_method": {
+      "language": "python",
+      "pseudocode": "for each UTC day d:\n  group payments[d] by payer wallet w\n  for each w: recipients[w] = distinct recipients paid by w on d\n  crawlers[d] = { w : len(recipients[w]) >= 20 }\nfor each seller s:\n  crawler_payer_share_by_payments[s] = (payments whose payer is in crawlers[payment_day]) / (total payments)"
+     }
+    }
+   },
+   "not_measured": {
+    "delivery": false,
+    "single_buyer_determination": false,
+    "note": "Chain data measures payment volume only; delivery and whether a wallet is one buyer are not determined."
+   },
+   "result": {
+    "buckets": {
+     "open_market_share": 0.069,
+     "identified_non_organic_share": 0.698,
+     "unclassified_share": 0.233
+    },
+    "headline": {
+     "outside_open_market_share": 0.931,
+     "caveat": "outside_open_market_share = identified_non_organic_share (0.698) + unclassified_share (0.233). Only 0.698 is asserted non-organic by an explicit rule; 0.233 is unclassified (below-size-threshold, likely includes real business customers) and is ~3.4x open_market_share (0.069)."
+    }
+   }
+  },
+  {
+   "summary": "Per-seller evidence (Edge Signals case, 2026-08-09 to 2026-11-18; window_end 2026-11-19 end-exclusive)",
+   "schema_version": "v3.3.5-draft",
+   "record_type": "per_seller_evidence",
+   "publisher": {
+    "name": "Edge Signals recomputation",
+    "key_id": "[to-be-published]"
+   },
+   "scope": {
+    "chain": "eip155:8453",
+    "asset_contract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "event": "EIP-3009 TransferWithAuthorization",
+    "amount_cap_usd": 1,
+    "utc_day_boundary": "00:00:00Z",
+    "probe_level": "chain_read",
+    "window_start": "2026-08-09",
+    "window_end": "2026-11-19",
+    "data_ref": "https://gist.github.com/romeoreynolds/80475647d6ec19ef042ee49527346d6f"
+   },
+   "method": {
+    "thresholds": [
+     {
+      "name": "small_seller_20_wallet_bar_per_day",
+      "window": "per_day",
+      "value": 20,
+      "unit": "distinct wallets / day",
+      "aggregate": "max",
+      "classifier": {
+       "kind": "below_size_threshold",
+       "applied_to": "per_day"
+      }
+     },
+     {
+      "name": "small_seller_20_wallet_bar_series",
+      "window": "whole_series",
+      "value": 20,
+      "unit": "distinct wallets / series",
+      "classifier": {
+       "kind": "below_size_threshold",
+       "applied_to": "whole_series"
+      }
+     }
+    ],
+    "crawler_spec": {
+     "mark_rule": {
+      "mark_if": "a wallet that paid >= 20 distinct recipients on that UTC day"
+     },
+     "population_ref": "scope.chain + scope.event + scope.amount_cap_usd, grouped by UTC day (scope.utc_day_boundary)",
+     "recompute_method": {
+      "language": "python",
+      "pseudocode": "for each UTC day d:\n  group payments[d] by payer wallet w\n  for each w: recipients[w] = distinct recipients paid by w on d\n  crawlers[d] = { w : len(recipients[w]) >= 20 }\nfor each seller s:\n  crawler_payer_share_by_payments[s] = (payments whose payer is in crawlers[payment_day]) / (total payments)"
+     }
+    }
+   },
+   "not_measured": {
+    "delivery": false,
+    "single_buyer_determination": false
+   },
+   "evidence": {
+    "payTo": "0xE2520f1497ee47645072a6214304807BC3340D58",
+    "excluded_wallets": [
+     "0xf8E55aAA8F2f41B0D7cC2c6502C1311cb1342a39",
+     "0x7ACB7828374073e7d7BeC6A105F6DD757aa7BcA7"
+    ],
+    "counts": {
+     "payments": 158,
+     "distinct_outside_wallets": 37,
+     "returning_wallets": 17,
+     "returning_payments": 138
+    },
+    "returning_wallet_share_by_payments": 0.873417721519,
+    "returning_wallet_share_by_wallets": 0.459459459459,
+    "threshold_verdicts": [
+     {
+      "threshold": "small_seller_20_wallet_bar_per_day",
+      "window": "per_day",
+      "aggregate": "max",
+      "observed": 4,
+      "verdict": "below_bar"
+     },
+     {
+      "threshold": "small_seller_20_wallet_bar_series",
+      "window": "whole_series",
+      "observed": 37,
+      "verdict": "above_bar"
+     }
+    ]
+   }
+  }
+ ]
+}
