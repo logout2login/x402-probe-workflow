@@ -26,7 +26,7 @@ def real_hash(rec):
     rec_excl = {k: vv for k, vv in rec.items() if k != "verification"}
     return hashlib.sha256(rfc8785.dumps(rec_excl)).hexdigest()   # rfc8785.dumps -> bytes
 
-SCHEMA = "sales_integrity_schema_v3.3.4.3.json"
+SCHEMA = "sales_integrity_schema_v3.3.5.json"
 s = json.load(open(SCHEMA, encoding="utf-8"))
 v = jsonschema.Draft202012Validator(s)
 import check_schema_v3 as ck
