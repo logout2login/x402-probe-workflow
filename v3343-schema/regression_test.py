@@ -20,7 +20,7 @@ Exit 0 = all pass; 1 = a regression.
 """
 import json, jsonschema, sys, io, contextlib
 
-SCHEMA = "sales_integrity_schema_v3.3.4.3.json"
+SCHEMA = "sales_integrity_schema_v3.3.5.json"
 s = json.load(open(SCHEMA, encoding="utf-8"))
 v = jsonschema.Draft202012Validator(s)
 import check_schema_v3 as ck
