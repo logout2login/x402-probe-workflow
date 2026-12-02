@@ -39,7 +39,7 @@ def real_hash(rec):
     rec_excl = {k: vv for k, vv in rec.items() if k != "verification"}
     return hashlib.sha256(rfc8785.dumps(rec_excl)).hexdigest()   # rfc8785.dumps -> bytes
 
-SCHEMA = "sales_integrity_schema_v3.3.4.3.json"
+SCHEMA = "sales_integrity_schema_v3.3.5.json"
 s = json.load(open(SCHEMA, encoding="utf-8"))
 v = jsonschema.Draft202012Validator(s)
 import check_schema_v3 as ck
@@ -255,20 +255,43 @@ for _i, _dr in enumerate([
     r["scope"]["data_ref"] = _dr
     results.append(run("RB1-%d final record at normalized gist (%s) FAILS" % (_i, _dr[:40]), r, "RB1-%d" % _i,
                        expect_reject=True))
-# A NON-editable host (a permanent URL) without hash must still be allowed (not over-strict)
+# v3.3.5 (romeoreynolds 2026-12-02): a FINAL record (real key_id) MUST carry data_sha256
+# whatever the host — a host list can never be complete (gist.githubusercontent.com and
+# raw.githubusercontent.com///main/... are both editable and both passed v3.3.4.3).
+# So a FINAL record at a NON-editable host with NO data_sha256 now FAILS too (was RB1-x
+# "not over-strict" in v3.3.4.3; the semantics changed to unconditional pinning).
 r = json.loads(json.dumps(f1))
 r["publisher"]["key_id"] = "edge-signals-2026-11-27"
 r["verification"] = {"verify_endpoint": "https://x402.org/verify", "certifier_jwks": "https://x402.org/jwks"}
 r["scope"]["data_ref"] = "https://x402.org/payments/2026-11.json"
 r["verification"]["payload_sha256"] = real_hash(r)
-results.append(run("RB1-x non-editable host no hash ACCEPTED (not over-strict)", r, "RB1-x", expect_reject=False))
+results.append(run("RB1-x FINAL record at non-editable host no hash FAILS (v3.3.5 unconditional pin)", r, "RB1-x", expect_reject=True))
+
+# ===== v3.3.5 finding 2 (romeoreynolds 2026-12-02): editable raw/gist.githubusercontent =====
+# These two hosts were NOT in the v3.3.4.3 editable_hosts list, so a FINAL record pointing at
+# them with no data_sha256 PASSED. The v3.3.5 unconditional-pin rule closes them.
+for _i, _dr in enumerate([
+    "https://gist.githubusercontent.com/romeoreynolds/80475647d6ec19ef042ee49527346d6f/raw/abc.json",
+    "https://raw.githubusercontent.com/logout2login/x402-probe-workflow/main/v3343-schema/schema.json",
+]):
+    r = json.loads(json.dumps(f1))
+    r["publisher"]["key_id"] = "edge-signals-2026-11-27"   # FINAL
+    r["verification"] = {"verify_endpoint": "https://x402.org/verify", "certifier_jwks": "https://x402.org/jwks",
+                         "payload_sha256": "a" * 64}
+    r["scope"]["data_ref"] = _dr
+    results.append(run("F2-%d FINAL record at %s no hash FAILS" % (_i, _dr.split("/")[2]), r, "F2-%d" % _i,
+                       expect_reject=True))
 
 # ===== Hermes R-BYPASS-2 (round-3): rule 13 must cover paid_call/permissioned =====
+# v3.3.5 (romeoreynolds 2026-12-02): rule 13 is LIMITED to chain_read. A paid_call or
+# permissioned record CAN measure delivery directly (paidfor.dev's non_delivery on 25,011
+# paid x402 calls; a seller's own logs) — so delivery=true is now ACCEPTED for them (was
+# RB2 "REJECTED" in v3.3.4.3; that rule was over-strict).
 for _pl in ("paid_call", "permissioned"):
     r = json.loads(json.dumps(f1))
     r["scope"]["probe_level"] = _pl
-    r["not_measured"]["delivery"] = True   # chain-only read cannot measure delivery
-    results.append(run("RB2 %s + delivery=true REJECTED" % _pl, r, "RB2-" + _pl, expect_reject=True))
+    r["not_measured"]["delivery"] = True
+    results.append(run("RB2 %s + delivery=true ACCEPTED (v3.3.5 rule 13 limited to chain_read)" % _pl, r, "RB2-" + _pl, expect_reject=False))
 # and with delivery=false they are accepted (no false positive)
 r = json.loads(json.dumps(f1))
 r["scope"]["probe_level"] = "paid_call"
@@ -423,6 +446,45 @@ results.append(run("HM4b verify_endpoint on editable pastebin (REJECT)", r, "HM4
 r = _sigrec()
 r["verification"]["signature_ref"]["alg"] = "EdDSA"
 results.append(run("hm2 EdDSA alg ACCEPT (legacy, RFC 8037)", r, "hm2", expect_reject=False))
+
+# ===== v3.3.5 finding 3 (romeoreynolds 2026-12-02): fetch_coverage must touch the verdict =====
+# A record reporting 6,082 missing records must NOT still pass with below_bar — the missing data
+# could push the count over the bar, so the honest state is below_bar_incomplete (a stated lower
+# bound, not a silent total).
+r = json.loads(json.dumps(f1))
+r["scope"]["fetch_coverage"] = {"missing_records": 6082, "failed_fetches": 0}
+results.append(run("F3a missing_records=6082 + below_bar verdict REJECTED", r, "F3a", expect_reject=True))
+# with the verdict honestly stated as below_bar_incomplete it ACCEPTS
+r = json.loads(json.dumps(f1))
+r["scope"]["fetch_coverage"] = {"missing_records": 6082, "failed_fetches": 0}
+for _tv in r["evidence"]["threshold_verdicts"]:
+    if _tv["verdict"] == "below_bar":
+        _tv["verdict"] = "below_bar_incomplete"
+results.append(run("F3b missing_records=6082 + below_bar_incomplete ACCEPTED", r, "F3b", expect_reject=False))
+# below_bar_incomplete with a COMPLETE fetch (missing=0) is dishonest -> REJECT
+r = json.loads(json.dumps(f1))
+r["scope"]["fetch_coverage"] = {"missing_records": 0, "failed_fetches": 0}
+for _tv in r["evidence"]["threshold_verdicts"]:
+    if _tv["verdict"] == "below_bar":
+        _tv["verdict"] = "below_bar_incomplete"
+results.append(run("F3c missing_records=0 + below_bar_incomplete REJECTED (incomplete state needs missing>0)", r, "F3c", expect_reject=True))
+
+# ===== v3.3.5 finding 4 (romeoreynolds 2026-12-02): Sepolia/Polygon USDC =====
+# Base Sepolia and Polygon records with the RIGHT USDC address were wrongly rejected when the
+# chain list was fixed at two. v3.3.5 grows the chain-to-USDC table; the fail-closed check stays.
+r = json.loads(json.dumps(f1))
+r["scope"]["chain"] = "eip155:84532"
+r["scope"]["asset_contract"] = "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+results.append(run("F4a Base Sepolia + correct USDC ACCEPTED", r, "F4a", expect_reject=False))
+r = json.loads(json.dumps(f1))
+r["scope"]["chain"] = "eip155:137"
+r["scope"]["asset_contract"] = "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+results.append(run("F4b Polygon + correct USDC ACCEPTED", r, "F4b", expect_reject=False))
+# a WRONG USDC address on a now-known chain is still rejected (fail-closed kept)
+r = json.loads(json.dumps(f1))
+r["scope"]["chain"] = "eip155:137"
+r["scope"]["asset_contract"] = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"   # Base USDC on Polygon
+results.append(run("F4c Polygon + WRONG USDC (Base address) REJECTED (fail-closed kept)", r, "F4c", expect_reject=True))
 
 print()
 fails = sum(1 for x in results if not x)
